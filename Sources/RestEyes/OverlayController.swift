@@ -5,6 +5,72 @@ final class OverlayController: NSObject {
 
     var onUnlockRequested: (() -> Void)?
 
+    override init() {
+        super.init()
+        trackUserApp()
+        // 解锁后系统把前台还给锁屏前的 RestEyes(无窗口)时立即补还,不靠猜等待时长
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: NSApp, queue: .main) { [weak self] _ in
+            self?.returnFocusIfPending()
+        }
+    }
+
+    // MARK: - 焦点归还
+    //
+    // 休息期间 assertFrontmost 每秒把 RestEyes 抢到前台;撤遮罩后 RestEyes 无窗口,
+    // 焦点悬空,须点一下才能回去。故记下休息前的用户 app,遮罩全撤后把前台还给它
+    // (激活一个 app 会恢复其自身的 key window,即休息前聚焦的那个窗口)。
+    // 锁屏路不在黑窗下提前归还(那时用户看不见,按键如 ESC×10 多按的、抢先输的密码
+    // 会落进被遮住的 app),待锁屏界面盖上、黑窗撤除时才归还;请求被丢弃则 didBecomeActive /
+    // 解锁后补查时重试。
+
+    /// 休息前最近一次被激活的用户 app;遮罩在场期间冻结,不被休息中自行弹出的 app 顶替。
+    private var lastUserApp: NSRunningApplication?
+
+    /// 休息已结束、焦点尚未确认还回去。有用户 app 到前台即清除(焦点已不悬空)。
+    private var focusReturnPending = false
+
+    private func trackUserApp() {
+        lastUserApp = Self.asUserApp(NSWorkspace.shared.frontmostApplication)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil, queue: .main) { [weak self] note in
+            guard let self,
+                  let app = Self.asUserApp(note.userInfo?[NSWorkspace.applicationUserInfoKey]
+                                           as? NSRunningApplication) else { return }
+            focusReturnPending = false
+            if !isShieldActive { lastUserApp = app }
+        }
+    }
+
+    /// 用户 app:.regular,或第三方的 .accessory(如隐藏 Dock 图标的 iTerm2);
+    /// 排除 RestEyes 自身与苹果系统 UI(loginwindow、SecurityAgent 等锁屏/解锁时会抢前台)。
+    private static func asUserApp(_ app: NSRunningApplication?) -> NSRunningApplication? {
+        guard let app, app != NSRunningApplication.current else { return nil }
+        switch app.activationPolicy {
+        case .regular:
+            return app
+        case .accessory where !(app.bundleIdentifier ?? "").hasPrefix("com.apple."):
+            return app
+        default:
+            return nil
+        }
+    }
+
+    /// 有待还焦点、遮罩已全撤、RestEyes 仍是前台(焦点悬空)时,把前台还给休息前的 app;否则 no-op,
+    /// 不抢用户已在用的 app。激活请求可能被系统静默丢弃(如解锁过渡中),故不在此清 pending,
+    /// 等 didActivate 确认;之后 didBecomeActive / 解锁补查会再试。目标已退出则放弃。
+    func returnFocusIfPending() {
+        guard focusReturnPending, !isShieldActive, NSApp.isActive else { return }
+        guard let app = lastUserApp, !app.isTerminated else {
+            focusReturnPending = false
+            return
+        }
+        NSApp.yieldActivation(to: app)   // macOS 14+ 协作式激活:前台 app 主动让出
+        app.activate(options: [])
+    }
+
     // MARK: - 预警浮窗
 
     private var warningWindow: NSPanel?
@@ -134,6 +200,7 @@ final class OverlayController: NSObject {
     /// 但保留黑窗在屏、isShieldActive 仍为 true。用于「休息结束→锁屏」:先停交互(让用户能
     /// 在锁屏界面输入密码),黑窗留到锁屏界面盖上后再由 removeRestWindows() 撤除。幂等。
     func detachRestInteraction() {
+        if activationTimer != nil { focusReturnPending = true }   // 本次休息首次 detach = 休息结束
         activationTimer?.invalidate()
         activationTimer = nil
         if let monitor = keyMonitor {
@@ -147,13 +214,16 @@ final class OverlayController: NSObject {
         NSApp.presentationOptions = savedPresentationOptions
     }
 
-    /// 撤掉全部黑窗并复位遮罩状态。幂等(空数组时为 no-op)。
+    /// 撤掉全部黑窗并复位遮罩状态,随后尝试归还待还的焦点;重复调用只会重试归还(仍待还且焦点悬空时)。
+    /// 锁屏路通常在锁屏界面盖上后才走到这里,归还的焦点接不到用户看不见的按键;
+    /// 5s 兜底(没锁上)时黑窗当面撤除,焦点随之归还。
     func removeRestWindows() {
         for window in restWindows { window.orderOut(nil) }
         restWindows = []
         countdownLabels = []
         unlockButtons = []
         isShieldActive = false
+        returnFocusIfPending()
     }
 
     // MARK: - 私有

@@ -24,6 +24,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 常态走「通知 + 缓冲」快路(几百毫秒内撤),兜底几乎不触发。
     private static let lockConfirmFallback: TimeInterval = 5
 
+    /// 解锁后再等这点时间补查一次焦点是否悬空在 RestEyes 上。主路是 OverlayController 监听
+    /// didBecomeActive(系统把前台还给 RestEyes 时立即补还);这里兜「锁屏期间 RestEyes 始终未失活、
+    /// 因而收不到 didBecomeActive」的情形。
+    private static let unlockFocusGrace: TimeInterval = 0.5
+
     /// 心跳间隔远超正常 1 秒即判定中间被系统挂起(睡眠/合盖);挂起时长交给 systemDidWake 对账。
     /// 误报(主线程偶发卡顿)只会把 deadline 顺移几秒,无害。
     private static let suspendJumpThreshold: TimeInterval = 5
@@ -88,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
             if shouldLock {
                 // 先停交互(让用户能输密码),黑窗保留;锁屏后再撤黑窗(见 Task 3 的确认撤窗)。
+                // 焦点不在此归还(黑窗下用户看不见,按键会落进被遮住的 app),撤黑窗/解锁后再还。
                 self.overlay.detachRestInteraction()
                 ScreenLocker.lock()
                 self.pendingRestWindowRemoval = true
@@ -178,6 +184,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         object: nil, queue: .main) { [weak self] _ in
             self?.isScreenLocked = false
             self?.reconcileIfBack()
+            // 锁屏期间(锁屏路撤黑窗时、唤醒路结束休息时)的归还请求可能被系统丢弃;
+            // 解锁后稍候补查一次,无待还焦点或焦点不悬空则 no-op。
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.unlockFocusGrace) { [weak self] in
+                self?.overlay.returnFocusIfPending()
+            }
         }
         dnc.addObserver(forName: Notification.Name("com.apple.screensaver.didstart"),
                         object: nil, queue: .main) { [weak self] _ in
