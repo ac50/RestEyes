@@ -308,4 +308,17 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(c.pauseMinutes, [2, 10])
         XCTAssertFalse(c.allowPauseSkip)
     }
+
+    // 时长按整秒取整后去重:否则 0.5 与 0.501 会生成两个都叫「暂停 30 秒」的菜单项
+    func testPauseMinutesRoundToWholeSecondsBeforeDedupe() {
+        XCTAssertEqual(Config.parse("pause_minutes = 0.5, 0.501").pauseMinutes, [0.5])
+        XCTAssertEqual(Config.parse("pause_minutes = 1, 1.0000001").pauseMinutes, [1])
+        XCTAssertEqual(Config.parse("pause_minutes = 0.01").pauseMinutes, [1.0 / 60])   // 0.6 秒 → 1 秒
+    }
+
+    // 不足 1 秒(取整后为 0)视为非法 → 整键回退,不生成「暂停 0 秒」
+    func testPauseMinutesBelowOneSecondFallsBack() {
+        XCTAssertEqual(Config.parse("pause_minutes = 0.001").pauseMinutes, [60])
+        XCTAssertEqual(Config.parse("pause_minutes = 2, 0.005").pauseMinutes, [60])
+    }
 }

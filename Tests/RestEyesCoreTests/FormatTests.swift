@@ -19,5 +19,6 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(Format.pauseLabel(minutes: 90), "90 分钟")
         XCTAssertEqual(Format.pauseLabel(minutes: 1.5), "1.5 分钟")
         XCTAssertEqual(Format.pauseLabel(minutes: 0.5), "30 秒")
+        XCTAssertEqual(Format.pauseLabel(minutes: 1.0 / 60), "1 秒")
     }
 }
