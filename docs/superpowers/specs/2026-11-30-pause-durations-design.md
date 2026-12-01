@@ -32,7 +32,7 @@ allow_pause_skip = on       # off = 菜单不提供暂停与跳过(ESC×10 紧�
 ```
 
 - `pause_minutes` 默认 `60`:老用户升级后行为不变。
-- 解析:按 `,`(也接受全角 `,`)切分、去空白;每项须为 `0 < v ≤ 1440` 的数;**任一项非法、或为空、或超过 6 项 → 整键回退默认 `[60]`**(与「非法值回退默认」一致,不做部分接受)。去重、升序。
+- 解析:按 `,`(也接受全角 `,`)切分、去空白,空段忽略(容忍尾随逗号 `2, 10,`);每项须为 `0 < v ≤ 1440` 的数;**任一项非法、或整体为空、或去重后超过 6 项 → 整键回退默认 `[60]`**(与「非法值回退默认」一致,不做部分接受)。去重、升序。
 - `allow_pause_skip`:`on`/`off`,默认 `on`。
 
 ## 状态机(`BreakScheduler`)
@@ -42,8 +42,8 @@ allow_pause_skip = on       # off = 菜单不提供暂停与跳过(ESC×10 紧�
 - 删 `static let pauseDuration`;`pause(now:minutes:) -> Bool`,时长由调用方传入(菜单从 `config.pauseMinutes` 取)。
 - `pause()`:`allowPauseSkip == false` → 拒绝(返回 `false`,不计数、相位不变)。守卫顺序:相位 → 开关 → 连续上限。
 - `toggleSkipNext()`:开关关时**只能取消、不能勾上**。
-- `advancePastWorkDeadline`:开关关时 armed 的跳过作废,不计数,照常预警/休息(与「达上限作废」同一路径)。
-- `reload()`:新配置开关关时清掉 `skipNextArmed`。**正在进行的暂停不打断**,按原 deadline 走完;「恢复计时」始终可用。
+- 开关关时已勾选的跳过作废、不计数,到点照常预警/休息:由 `reload()` 在新配置开关关时清掉 `skipNextArmed` 实现。开关只能经 `reload` 变化、勾选只能在开关开时打上,故 `advancePastWorkDeadline` 处「已勾选且开关关」不可达,不另加守卫。
+- `reload()`:**正在进行的暂停不打断**,按原 deadline 走完;「恢复计时」始终可用。
 - 各种时长的暂停一律算一次连续计数(暂停 2 分钟也 `+1`)。
 
 ## 菜单(`StatusItem`)
