@@ -257,4 +257,55 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(c.maxConsecutiveSkips, 7)   // 文件里键名拼错 → 替换不命中 → 仍为 2 → 失败
         XCTAssertFalse(c.requireFullRest)          // parse 的 case 拼错 → 取不到 off → 仍为 true → 失败
     }
+
+    // 暂停时长与开关:默认值
+    func testPauseSkipDefaults() {
+        XCTAssertEqual(Config().pauseMinutes, [60])
+        XCTAssertTrue(Config().allowPauseSkip)
+    }
+
+    func testPauseMinutesParsesList() {
+        XCTAssertEqual(Config.parse("pause_minutes = 2, 10, 60").pauseMinutes, [2, 10, 60])
+        XCTAssertEqual(Config.parse("pause_minutes = 0.5").pauseMinutes, [0.5])
+        XCTAssertEqual(Config.parse("pause_minutes = 1440").pauseMinutes, [1440])
+    }
+
+    func testPauseMinutesSortsAndDedupes() {
+        XCTAssertEqual(Config.parse("pause_minutes = 60, 2, 10, 2").pauseMinutes, [2, 10, 60])
+    }
+
+    // 手写配置常见的不整齐:全角逗号、尾随逗号、多余空格,都不应让整键回退
+    func testPauseMinutesAcceptsFullWidthCommaAndTrailingComma() {
+        XCTAssertEqual(Config.parse("pause_minutes = 2，10,  60,").pauseMinutes, [2, 10, 60])
+    }
+
+    // 任一项非法 / 整体为空 → 整键回退 [60],不做部分接受
+    func testPauseMinutesInvalidFallsBackToDefault() {
+        for bad in ["", ",", "abc", "2, abc", "0", "-5", "1441", "2, 0", "nan", "inf"] {
+            XCTAssertEqual(Config.parse("pause_minutes = \(bad)").pauseMinutes, [60], "value: \(bad)")
+        }
+    }
+
+    // 上限 6 项,按去重后计
+    func testPauseMinutesMaxSixItems() {
+        XCTAssertEqual(Config.parse("pause_minutes = 1,2,3,4,5,6").pauseMinutes, [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(Config.parse("pause_minutes = 1,2,3,4,5,6,6").pauseMinutes, [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(Config.parse("pause_minutes = 1,2,3,4,5,6,7").pauseMinutes, [60])
+    }
+
+    func testAllowPauseSkipParsing() {
+        XCTAssertFalse(Config.parse("allow_pause_skip = off").allowPauseSkip)
+        XCTAssertTrue(Config.parse("allow_pause_skip = on").allowPauseSkip)
+        XCTAssertTrue(Config.parse("allow_pause_skip = maybe").allowPauseSkip)
+    }
+
+    // 同 testDefaultFileContentDeclaresNewKeys 的思路:换成非默认值再 parse,两侧键名任一拼错都失败
+    func testDefaultFileContentDeclaresPauseKeys() {
+        let text = Config.defaultFileContent
+            .replacingOccurrences(of: "pause_minutes = 60", with: "pause_minutes = 2, 10")
+            .replacingOccurrences(of: "allow_pause_skip = on", with: "allow_pause_skip = off")
+        let c = Config.parse(text)
+        XCTAssertEqual(c.pauseMinutes, [2, 10])
+        XCTAssertFalse(c.allowPauseSkip)
+    }
 }
