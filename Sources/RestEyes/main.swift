@@ -114,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if scheduler.phase == .paused {
                 scheduler.resume(now: Date())
             } else {
-                scheduler.pause(now: Date())
+                scheduler.pause(now: Date(), minutes: scheduler.config.pauseMinutes[0])
             }
         }
         statusItem.onOpenConfig = {

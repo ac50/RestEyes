@@ -30,8 +30,6 @@ public final class BreakScheduler {
     /// 连续暂停/跳过次数;每次真的休息完归零。达 max_consecutive_skips 后暂停与跳过均被拒绝。
     public private(set) var consecutiveSkips = 0
 
-    public static let pauseDuration: TimeInterval = 3600
-
     private var deadline: Date          // 当前相位结束时刻
     private var restStartedAt: Date?    // resting 进入时刻(解锁按钮计时基准)
 
@@ -64,16 +62,21 @@ public final class BreakScheduler {
         startRest(now: now)
     }
 
+    /// allow_pause_skip = off 时只能取消、不能勾上。
     public func toggleSkipNext() {
+        if !skipNextArmed && !config.allowPauseSkip { return }
         skipNextArmed.toggle()
     }
 
+    /// 暂停 `minutes` 分钟(时长由菜单从 config.pauseMinutes 传入)。
+    /// 守卫顺序:相位 → allow_pause_skip → 连续上限;任一不过返回 false 且不改任何状态。
     @discardableResult
-    public func pause(now: Date) -> Bool {
+    public func pause(now: Date, minutes: Double) -> Bool {
         guard phase == .working || phase == .warning else { return false }
+        guard config.allowPauseSkip else { return false }
         guard !skipsExhausted else { return false }
         consecutiveSkips += 1
-        transition(to: .paused, deadline: now.addingTimeInterval(Self.pauseDuration))
+        transition(to: .paused, deadline: now.addingTimeInterval(minutes * 60))
         return true
     }
 
@@ -91,6 +94,9 @@ public final class BreakScheduler {
     public func reload(config: Config, now: Date) {
         let previous = self.config
         self.config = config
+        // 关掉开关即作废已勾选的跳过(勾选只能在开关开时打上,故此处是唯一入口);
+        // 正在进行的暂停不打断,「恢复计时」始终可用。
+        if !config.allowPauseSkip { skipNextArmed = false }
         if phase == .working, config.workMinutes != previous.workMinutes {
             startWork(now: now)          // 只在工作时长真的变了时才按新时长重开
         }
