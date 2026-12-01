@@ -5,15 +5,20 @@ final class StatusItemController: NSObject {
 
     var onBreakNow: (() -> Void)?
     var onToggleSkipNext: (() -> Void)?
-    var onPauseToggle: (() -> Void)?
+    var onPause: ((Double) -> Void)?       // 参数:暂停分钟数
+    var onResume: (() -> Void)?
     var onOpenConfig: (() -> Void)?
     var onReloadConfig: (() -> Void)?
     var onQuit: (() -> Void)?
 
     private let statusItem: NSStatusItem
+    private let menu = NSMenu()
     private let countdownItem = NSMenuItem()
+    private let hintItem = NSMenuItem()
     private let skipItem = NSMenuItem()
-    private let pauseItem = NSMenuItem()
+    private let resumeItem = NSMenuItem()
+    private var pauseItems: [NSMenuItem] = []
+    private var currentPauseOptions: [Double] = []
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -25,7 +30,6 @@ final class StatusItemController: NSObject {
             button.image = image
         }
 
-        let menu = NSMenu()
         menu.autoenablesItems = false
 
         countdownItem.title = "距下次休息 --:--"
@@ -35,15 +39,22 @@ final class StatusItemController: NSObject {
 
         menu.addItem(makeItem(title: "立即休息", action: #selector(breakNowClicked)))
 
+        hintItem.title = "已达连续上限,请先完成一次休息"
+        hintItem.isEnabled = false
+        hintItem.isHidden = true
+        menu.addItem(hintItem)
+
         skipItem.title = "跳过下次休息"
         skipItem.target = self
         skipItem.action = #selector(skipClicked)
         menu.addItem(skipItem)
 
-        pauseItem.title = "暂停 1 小时"
-        pauseItem.target = self
-        pauseItem.action = #selector(pauseClicked)
-        menu.addItem(pauseItem)
+        // 暂停项按 pause_minutes 动态插在 skipItem 与 resumeItem 之间(见 rebuildPauseItems)
+        resumeItem.title = "恢复计时"
+        resumeItem.target = self
+        resumeItem.action = #selector(resumeClicked)
+        resumeItem.isHidden = true
+        menu.addItem(resumeItem)
         menu.addItem(.separator())
 
         menu.addItem(makeItem(title: "打开配置文件", action: #selector(openConfigClicked)))
@@ -57,8 +68,7 @@ final class StatusItemController: NSObject {
         statusItem.menu = menu
     }
 
-    func update(phase: Phase, remaining: TimeInterval, skipNextArmed: Bool,
-                skipsExhausted: Bool) {
+    func update(phase: Phase, remaining: TimeInterval, menu model: PauseSkipMenu) {
         switch phase {
         case .working:
             countdownItem.title = "距下次休息 \(Format.mmss(remaining))"
@@ -70,22 +80,36 @@ final class StatusItemController: NSObject {
             countdownItem.title = "已暂停(\(Format.mmss(remaining)) 后恢复)"
         }
 
-        // suffix 只在计数是真实致灰原因时才挂:resting 中置灰的原因是「休息中」,与计数无关,
-        // 此时说「请先完成一次休息」会误导(它马上就要休息完了)。
-        let suffix = (skipsExhausted && phase != .resting) ? "(已达连续上限,请先完成一次休息)" : ""
-
-        if phase == .paused {
-            pauseItem.title = "恢复计时"
-            pauseItem.isEnabled = true          // 恢复永不被计数禁用,否则会被锁死在暂停里
-        } else {
-            pauseItem.title = "暂停 1 小时\(suffix)"
-            pauseItem.isEnabled = phase != .resting && !skipsExhausted
+        if model.pauseOptions != currentPauseOptions {
+            rebuildPauseItems(model.pauseOptions)
         }
 
-        skipItem.state = skipNextArmed ? .on : .off
-        skipItem.title = "跳过下次休息\(suffix)"
-        // armed 时保持可点,否则用户无法取消一个已经不会生效的勾选
-        skipItem.isEnabled = phase != .resting && (!skipsExhausted || skipNextArmed)
+        hintItem.isHidden = !model.showExhaustedHint
+
+        skipItem.isHidden = !model.showSkip
+        skipItem.isEnabled = model.skipEnabled
+        skipItem.state = model.skipChecked ? .on : .off
+
+        for item in pauseItems { item.isEnabled = model.pauseEnabled }
+
+        resumeItem.isHidden = !model.showResume
+        resumeItem.isEnabled = true            // 恢复永不被禁用,否则会被锁死在暂停里
+    }
+
+    /// 只在暂停选项变化时调用(配置重载 / 进出暂停),避免每秒重建菜单。
+    private func rebuildPauseItems(_ options: [Double]) {
+        for item in pauseItems { menu.removeItem(item) }
+        pauseItems = options.map { minutes in
+            let item = makeItem(title: "暂停 \(Format.pauseLabel(minutes: minutes))",
+                                action: #selector(pauseClicked(_:)))
+            item.representedObject = minutes
+            return item
+        }
+        let insertAt = menu.index(of: resumeItem)
+        for (offset, item) in pauseItems.enumerated() {
+            menu.insertItem(item, at: insertAt + offset)
+        }
+        currentPauseOptions = options
     }
 
     private func makeItem(title: String, action: Selector) -> NSMenuItem {
@@ -96,7 +120,11 @@ final class StatusItemController: NSObject {
 
     @objc private func breakNowClicked() { onBreakNow?() }
     @objc private func skipClicked() { onToggleSkipNext?() }
-    @objc private func pauseClicked() { onPauseToggle?() }
+    @objc private func pauseClicked(_ sender: NSMenuItem) {
+        guard let minutes = sender.representedObject as? Double else { return }
+        onPause?(minutes)
+    }
+    @objc private func resumeClicked() { onResume?() }
     @objc private func openConfigClicked() { onOpenConfig?() }
     @objc private func reloadClicked() { onReloadConfig?() }
     @objc private func quitClicked() { onQuit?() }

@@ -78,9 +78,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .working, .paused:
                 break
             }
-            statusItem.update(phase: info.phase, remaining: info.remaining,
-                              skipNextArmed: scheduler.skipNextArmed,
-                              skipsExhausted: info.skipsExhausted)
+            let menu = PauseSkipMenu(phase: info.phase,
+                                     skipNextArmed: scheduler.skipNextArmed,
+                                     skipsExhausted: info.skipsExhausted,
+                                     allowPauseSkip: scheduler.config.allowPauseSkip,
+                                     pauseMinutes: scheduler.config.pauseMinutes)
+            statusItem.update(phase: info.phase, remaining: info.remaining, menu: menu)
         }
 
         // 退出 resting 只有 completed/unlocked/wake 三条路,都经此回调。
@@ -109,14 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusItem.onBreakNow = { [weak self] in self?.scheduler.breakNow(now: Date()) }
         statusItem.onToggleSkipNext = { [weak self] in self?.scheduler.toggleSkipNext() }
-        statusItem.onPauseToggle = { [weak self] in
-            guard let self else { return }
-            if scheduler.phase == .paused {
-                scheduler.resume(now: Date())
-            } else {
-                scheduler.pause(now: Date(), minutes: scheduler.config.pauseMinutes[0])
-            }
+        statusItem.onPause = { [weak self] minutes in
+            self?.scheduler.pause(now: Date(), minutes: minutes)
         }
+        statusItem.onResume = { [weak self] in self?.scheduler.resume(now: Date()) }
         statusItem.onOpenConfig = {
             _ = Config.load()                          // 确保文件存在
             NSWorkspace.shared.open(Config.defaultURL)
