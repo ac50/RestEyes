@@ -18,6 +18,8 @@ public struct Config: Equatable {
     public var lockOnUnlock: Bool = true
     public var maxConsecutiveSkips: Int = 2
     public var requireFullRest: Bool = true
+    public var pauseMinutes: [Double] = [60]     // 非空、升序、无重复、≤ 6 项
+    public var allowPauseSkip: Bool = true
 
     public init() {}
 
@@ -38,6 +40,8 @@ public struct Config: Equatable {
     lock_on_unlock = on    # 点击「解锁」或 ESC×10 后进入系统锁屏,需输开机密码才回桌面(on/off)
     max_consecutive_skips = 2   # 连续暂停/跳过几次后必须先完成一次休息;1 = 不允许连续;0 = 不限
     require_full_rest = on      # 必须完整休息完才清零连续计数;off = 中途点「解锁」或被唤醒掐断也算(on/off)
+    pause_minutes = 60          # 菜单里的暂停时长(分钟,可用小数),逗号分隔多个,如 2, 10, 60
+    allow_pause_skip = on       # off = 菜单不提供暂停与跳过(ESC×10 紧急后门不受影响)
     """
 
     public static var defaultURL: URL {
@@ -95,11 +99,31 @@ public struct Config: Equatable {
             case "require_full_rest":
                 if value == "on" { c.requireFullRest = true }
                 else if value == "off" { c.requireFullRest = false }
+            case "pause_minutes":
+                if let v = parsePauseMinutes(value) { c.pauseMinutes = v }
+            case "allow_pause_skip":
+                if value == "on" { c.allowPauseSkip = true }
+                else if value == "off" { c.allowPauseSkip = false }
             default:
                 continue
             }
         }
         return c
+    }
+
+    /// 逗号(半角/全角)分隔的分钟数列表;空段忽略(容忍尾随逗号)。
+    /// 任一项非法、整体为空、或去重后超过 6 项 → nil(整键回退默认,不做部分接受)。
+    private static func parsePauseMinutes(_ value: String) -> [Double]? {
+        var result: [Double] = []
+        for part in value.split(whereSeparator: { $0 == "," || $0 == "，" }) {
+            let item = part.trimmingCharacters(in: .whitespaces)
+            if item.isEmpty { continue }
+            guard let v = Double(item), v > 0, v <= 1440 else { return nil }
+            result.append(v)
+        }
+        let unique = Array(Set(result)).sorted()
+        guard !unique.isEmpty, unique.count <= 6 else { return nil }
+        return unique
     }
 
     public static func load(from url: URL = Config.defaultURL) -> Config {
