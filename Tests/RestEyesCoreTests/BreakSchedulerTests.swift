@@ -8,7 +8,8 @@ final class BreakSchedulerTests: XCTestCase {
 
     private func makeConfig(work: Double = 1, rest: Double = 1, warn: Int = 10,
                             unlock: UnlockAfter = .seconds(60),
-                            maxSkips: Int = 2, requireFullRest: Bool = true) -> Config {
+                            maxSkips: Int = 2, requireFullRest: Bool = true,
+                            allowPauseSkip: Bool = true) -> Config {
         var c = Config()
         c.workMinutes = work      // 1 分钟 = 60 秒,便于推算
         c.restMinutes = rest
@@ -16,6 +17,7 @@ final class BreakSchedulerTests: XCTestCase {
         c.unlockAfter = unlock
         c.maxConsecutiveSkips = maxSkips
         c.requireFullRest = requireFullRest
+        c.allowPauseSkip = allowPauseSkip
         return c
     }
 
@@ -129,14 +131,14 @@ final class BreakSchedulerTests: XCTestCase {
     func testPauseIgnoredDuringResting() {
         let (s, _, _) = makeScheduler(makeConfig())
         s.breakNow(now: t0)
-        s.pause(now: after(10))
+        s.pause(now: after(10), minutes: 60)
         XCTAssertEqual(s.phase, .resting)
     }
 
     // 暂停 1 小时后自动恢复
     func testPauseAutoResumesAfterOneHour() {
         let (s, phases, _) = makeScheduler(makeConfig())
-        s.pause(now: after(10))
+        s.pause(now: after(10), minutes: 60)
         XCTAssertEqual(s.phase, .paused)
         s.tick(now: after(3609))
         XCTAssertEqual(s.phase, .paused)
@@ -148,7 +150,7 @@ final class BreakSchedulerTests: XCTestCase {
     // 提前恢复:工作计时重开
     func testResumeEarlyRestartsWork() {
         let (s, _, infos) = makeScheduler(makeConfig())
-        s.pause(now: after(10))
+        s.pause(now: after(10), minutes: 60)
         s.resume(now: after(100))
         XCTAssertEqual(s.phase, .working)
         s.tick(now: after(101))
@@ -255,7 +257,7 @@ final class BreakSchedulerTests: XCTestCase {
     // reload 在 paused 中不打断暂停
     func testReloadWhilePausedKeepsPause() {
         let (s, _, _) = makeScheduler(makeConfig())
-        s.pause(now: after(10))
+        s.pause(now: after(10), minutes: 60)
         s.reload(config: makeConfig(work: 2), now: after(20))
         XCTAssertEqual(s.phase, .paused)
         s.tick(now: after(3609))
@@ -267,7 +269,7 @@ final class BreakSchedulerTests: XCTestCase {
     // breakNow 在 paused 中直接进入休息
     func testBreakNowFromPausedEntersResting() {
         let (s, _, _) = makeScheduler(makeConfig())
-        s.pause(now: after(10))
+        s.pause(now: after(10), minutes: 60)
         s.breakNow(now: after(20))
         XCTAssertEqual(s.phase, .resting)
         s.tick(now: after(80))
@@ -355,19 +357,19 @@ final class BreakSchedulerTests: XCTestCase {
     // pause 成功:返回 true 且记 1 次
     func testPauseCountsOnce() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         XCTAssertEqual(s.consecutiveSkips, 1)
     }
 
     // 达上限:pause 返回 false,相位不变、计数不变
     func testPauseRejectedWhenExhausted() {
         let (s, _, _) = makeScheduler(makeConfig(maxSkips: 2))
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
-        XCTAssertTrue(s.pause(now: after(30)))
+        XCTAssertTrue(s.pause(now: after(30), minutes: 60))
         s.resume(now: after(40))
         XCTAssertEqual(s.consecutiveSkips, 2)
-        XCTAssertFalse(s.pause(now: after(50)))
+        XCTAssertFalse(s.pause(now: after(50), minutes: 60))
         XCTAssertEqual(s.phase, .working)
         XCTAssertEqual(s.consecutiveSkips, 2)
     }
@@ -377,7 +379,7 @@ final class BreakSchedulerTests: XCTestCase {
     func testPauseInRestingDoesNotCount() {
         let (s, _, _) = makeScheduler(makeConfig())
         s.breakNow(now: t0)
-        XCTAssertFalse(s.pause(now: after(10)))
+        XCTAssertFalse(s.pause(now: after(10), minutes: 60))
         XCTAssertEqual(s.phase, .resting)
         XCTAssertEqual(s.consecutiveSkips, 0)
     }
@@ -385,7 +387,7 @@ final class BreakSchedulerTests: XCTestCase {
     // 提前恢复不退还
     func testResumeDoesNotRefund() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(100))
         XCTAssertEqual(s.consecutiveSkips, 1)
     }
@@ -394,7 +396,7 @@ final class BreakSchedulerTests: XCTestCase {
     func testMaxZeroNeverRejects() {
         let (s, _, _) = makeScheduler(makeConfig(maxSkips: 0))
         for i in 0..<10 {
-            XCTAssertTrue(s.pause(now: after(TimeInterval(i * 10))))
+            XCTAssertTrue(s.pause(now: after(TimeInterval(i * 10)), minutes: 60))
             s.resume(now: after(TimeInterval(i * 10 + 5)))
         }
         XCTAssertEqual(s.consecutiveSkips, 10)
@@ -403,16 +405,16 @@ final class BreakSchedulerTests: XCTestCase {
     // max_consecutive_skips = 1 → 不允许连续:第二次即被拒
     func testMaxOneRejectsSecond() {
         let (s, _, _) = makeScheduler(makeConfig(maxSkips: 1))
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
-        XCTAssertFalse(s.pause(now: after(30)))
+        XCTAssertFalse(s.pause(now: after(30), minutes: 60))
         XCTAssertEqual(s.consecutiveSkips, 1)
     }
 
     // 休息自然走完 → 清零
     func testCompletedRestResetsCount() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
         XCTAssertEqual(s.consecutiveSkips, 1)
         s.breakNow(now: after(30))
@@ -432,7 +434,7 @@ final class BreakSchedulerTests: XCTestCase {
     // unlock 未到点 + require_full_rest = off → 清零
     func testUnlockEarlyResetsWhenFullRestNotRequired() {
         let (s, _, _) = makeScheduler(makeConfig(requireFullRest: false))
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
         s.breakNow(now: after(30))
         s.unlock(now: after(40))
@@ -442,7 +444,7 @@ final class BreakSchedulerTests: XCTestCase {
     // unlock 在 deadline 之后调用(「已到点但本秒 tick 还没跑」的窗口)→ 清零
     func testUnlockAfterDeadlineResets() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
         XCTAssertEqual(s.consecutiveSkips, 1)
         s.breakNow(now: after(30))                      // 休息 60 秒 → deadline = 90
@@ -453,7 +455,7 @@ final class BreakSchedulerTests: XCTestCase {
     // systemDidWake:休息已到点 → 清零
     func testWakePastRestDeadlineResets() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
         s.breakNow(now: after(30))                      // deadline = 90
         s.systemDidWake(sleptFor: 5, now: after(95))
@@ -474,7 +476,7 @@ final class BreakSchedulerTests: XCTestCase {
     // 离开可以早于休息开始(离开期间计时不冻结),故会出现「离开很久但休息刚开始」——不该被罚。
     func testLongAwayDuringRestResetsEvenBeforeDeadline() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
         XCTAssertEqual(s.consecutiveSkips, 1)
         s.breakNow(now: after(30))                      // deadline = 90
@@ -488,7 +490,7 @@ final class BreakSchedulerTests: XCTestCase {
         var c = makeConfig()
         c.wakeEndsRest = false
         let (s, _, _) = makeScheduler(c)
-        XCTAssertTrue(s.pause(now: after(10)))   // count = 1
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))   // count = 1
         s.resume(now: after(20))
         s.breakNow(now: after(30))               // rest deadline = 90
         s.systemDidWake(sleptFor: 6, now: after(36))
@@ -504,13 +506,13 @@ final class BreakSchedulerTests: XCTestCase {
         s.breakNow(now: after(10))
         s.systemDidWake(sleptFor: 6, now: after(16))    // +1
         XCTAssertEqual(s.consecutiveSkips, 2)
-        XCTAssertFalse(s.pause(now: after(20)))
+        XCTAssertFalse(s.pause(now: after(20), minutes: 60))
     }
 
     // 工作中长睡 >= rest_minutes → 清零
     func testLongSleepInWorkingResets() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
         XCTAssertEqual(s.consecutiveSkips, 1)
         s.systemDidWake(sleptFor: 60, now: after(80))   // rest = 60s
@@ -520,7 +522,7 @@ final class BreakSchedulerTests: XCTestCase {
     // 工作中短睡 → 不清零、不消耗 armed skip
     func testShortSleepInWorkingKeepsCountAndArm() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
         s.toggleSkipNext()
         s.systemDidWake(sleptFor: 10, now: after(30))
@@ -531,9 +533,9 @@ final class BreakSchedulerTests: XCTestCase {
     // .paused 相位长睡 → 清零,且暂停 deadline 不变(清零提到 switch 之前才成立)
     func testLongSleepWhilePausedResetsButKeepsPause() {
         let (s, _, _) = makeScheduler(makeConfig(maxSkips: 2))
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
-        XCTAssertTrue(s.pause(now: after(30)))          // 计数 = 2,已满;暂停至 3630
+        XCTAssertTrue(s.pause(now: after(30), minutes: 60))          // 计数 = 2,已满;暂停至 3630
         XCTAssertEqual(s.consecutiveSkips, 2)
         s.systemDidWake(sleptFor: 60, now: after(90))
         XCTAssertEqual(s.consecutiveSkips, 0)
@@ -547,7 +549,7 @@ final class BreakSchedulerTests: XCTestCase {
     // .paused 相位短睡 → 不清零
     func testShortSleepWhilePausedKeepsCount() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.systemDidWake(sleptFor: 10, now: after(20))
         XCTAssertEqual(s.consecutiveSkips, 1)
         XCTAssertEqual(s.phase, .paused)
@@ -578,7 +580,7 @@ final class BreakSchedulerTests: XCTestCase {
     // 落回正常路径而非直接 startRest:armed 时原逻辑绕过预警,拒绝后直接休息会让用户毫无预警地黑屏。
     func testSkipRefusedWhenExhaustedFallsBackToWarning() {
         let (s, _, _) = makeScheduler(makeConfig(maxSkips: 1))
-        XCTAssertTrue(s.pause(now: after(10)))          // 计数 = 1,已满
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))          // 计数 = 1,已满
         s.resume(now: after(20))                        // 工作至 80
         s.toggleSkipNext()
         s.tick(now: after(80))
@@ -592,7 +594,7 @@ final class BreakSchedulerTests: XCTestCase {
     // warning 中 armed + 已满 → 作废勾选、直接休息、不计数
     func testSkipRefusedInWarningGoesToRest() {
         let (s, _, _) = makeScheduler(makeConfig(maxSkips: 1))
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
         s.tick(now: after(80))
         XCTAssertEqual(s.phase, .warning)
@@ -606,7 +608,7 @@ final class BreakSchedulerTests: XCTestCase {
     // warn_seconds = 0 + armed + 已满 → 直接休息、不计数
     func testSkipRefusedWithZeroWarnGoesToRest() {
         let (s, _, _) = makeScheduler(makeConfig(warn: 0, maxSkips: 1))
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.resume(now: after(20))
         s.toggleSkipNext()
         s.tick(now: after(80))
@@ -634,12 +636,12 @@ final class BreakSchedulerTests: XCTestCase {
     // 共用计数池:pause 1 次 + 跳过 1 次 = 2,max = 2 时第三次被拒
     func testPauseAndSkipShareTheSameBudget() {
         let (s, _, _) = makeScheduler(makeConfig(maxSkips: 2))
-        XCTAssertTrue(s.pause(now: after(10)))          // 1
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))          // 1
         s.resume(now: after(20))
         s.toggleSkipNext()
         s.tick(now: after(80))                          // 跳过生效 → 2
         XCTAssertEqual(s.consecutiveSkips, 2)
-        XCTAssertFalse(s.pause(now: after(90)))
+        XCTAssertFalse(s.pause(now: after(90), minutes: 60))
     }
 
     // reload 只改 message → deadline 不变(堵「预警中点重新加载配置 = 免费跳过」)
@@ -669,7 +671,7 @@ final class BreakSchedulerTests: XCTestCase {
     // reload 不清零计数
     func testReloadKeepsCount() {
         let (s, _, _) = makeScheduler(makeConfig())
-        XCTAssertTrue(s.pause(now: after(10)))
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
         s.reload(config: makeConfig(work: 2), now: after(20))
         XCTAssertEqual(s.consecutiveSkips, 1)
     }
@@ -679,8 +681,86 @@ final class BreakSchedulerTests: XCTestCase {
         let (s, _, infos) = makeScheduler(makeConfig(maxSkips: 1))
         s.tick(now: after(1))
         XCTAssertFalse(infos().last!.skipsExhausted)
-        XCTAssertTrue(s.pause(now: after(2)))
+        XCTAssertTrue(s.pause(now: after(2), minutes: 60))
         s.tick(now: after(3))
         XCTAssertTrue(infos().last!.skipsExhausted)
+    }
+
+    // 自定义时长:暂停 2 分钟,到点自动恢复
+    func testPauseWithCustomMinutesResumesAtDeadline() {
+        let (s, phases, _) = makeScheduler(makeConfig())
+        XCTAssertTrue(s.pause(now: after(10), minutes: 2))
+        s.tick(now: after(129))
+        XCTAssertEqual(s.phase, .paused)
+        s.tick(now: after(130))                          // 10 + 120
+        XCTAssertEqual(s.phase, .working)
+        XCTAssertEqual(phases(), [.paused, .working])
+    }
+
+    func testPauseFractionalMinutes() {
+        let (s, _, _) = makeScheduler(makeConfig())
+        XCTAssertTrue(s.pause(now: t0, minutes: 0.5))
+        s.tick(now: after(29))
+        XCTAssertEqual(s.phase, .paused)
+        s.tick(now: after(30))
+        XCTAssertEqual(s.phase, .working)
+    }
+
+    // 短暂停也算一次连续计数
+    func testShortPauseCountsOnce() {
+        let (s, _, _) = makeScheduler(makeConfig())
+        XCTAssertTrue(s.pause(now: after(10), minutes: 2))
+        XCTAssertEqual(s.consecutiveSkips, 1)
+    }
+
+    // 开关关:pause 被拒,不计数、相位不变(max = 0 不限也一样拒)
+    func testPauseRejectedWhenDisallowed() {
+        let (s, phases, _) = makeScheduler(makeConfig(maxSkips: 0, allowPauseSkip: false))
+        XCTAssertFalse(s.pause(now: after(10), minutes: 60))
+        XCTAssertEqual(s.phase, .working)
+        XCTAssertEqual(s.consecutiveSkips, 0)
+        XCTAssertTrue(phases().isEmpty)
+    }
+
+    // 开关关:跳过勾不上,到点照常预警
+    func testToggleSkipRefusedWhenDisallowed() {
+        let (s, _, _) = makeScheduler(makeConfig(allowPauseSkip: false))
+        s.toggleSkipNext()
+        XCTAssertFalse(s.skipNextArmed)
+        s.tick(now: after(60))
+        XCTAssertEqual(s.phase, .warning)
+        XCTAssertEqual(s.consecutiveSkips, 0)
+    }
+
+    // 勾选后 reload 关开关 → 勾选作废;到点前再开回来也不复活
+    func testReloadDisallowClearsArmedSkip() {
+        let (s, _, _) = makeScheduler(makeConfig())
+        s.toggleSkipNext()
+        s.reload(config: makeConfig(allowPauseSkip: false), now: after(10))
+        XCTAssertFalse(s.skipNextArmed)
+        s.reload(config: makeConfig(), now: after(20))
+        s.tick(now: after(60))
+        XCTAssertEqual(s.phase, .warning)
+        XCTAssertEqual(s.consecutiveSkips, 0)
+    }
+
+    // 暂停中 reload 关开关 → 暂停不打断,按原 deadline 走完
+    func testReloadDisallowKeepsOngoingPause() {
+        let (s, _, _) = makeScheduler(makeConfig())
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
+        s.reload(config: makeConfig(allowPauseSkip: false), now: after(20))
+        s.tick(now: after(3609))
+        XCTAssertEqual(s.phase, .paused)
+        s.tick(now: after(3610))
+        XCTAssertEqual(s.phase, .working)
+    }
+
+    // 开关关时「恢复计时」仍有效
+    func testResumeStillWorksWhenDisallowed() {
+        let (s, _, _) = makeScheduler(makeConfig())
+        XCTAssertTrue(s.pause(now: after(10), minutes: 60))
+        s.reload(config: makeConfig(allowPauseSkip: false), now: after(20))
+        s.resume(now: after(30))
+        XCTAssertEqual(s.phase, .working)
     }
 }
