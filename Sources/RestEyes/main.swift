@@ -156,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)   // 菜单打开(eventTracking)时也要走时
         tickTimer = timer
+        scheduler.tick(now: lastTickAt)             // 立即渲染一次菜单,不必等首个 1 秒心跳
     }
 
     // MARK: - 离开检测(锁屏/熄屏/屏保);不冻结计时,仅在回来时按离开时长决定是否重置。

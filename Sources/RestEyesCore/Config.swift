@@ -112,6 +112,7 @@ public struct Config: Equatable {
     }
 
     /// 逗号(半角/全角)分隔的分钟数列表;空段忽略(容忍尾随逗号)。
+    /// 每项按整秒取整后再去重(免得 0.5 与 0.501 生成两个同名「暂停 30 秒」),取整后不足 1 秒算非法。
     /// 任一项非法、整体为空、或去重后超过 6 项 → nil(整键回退默认,不做部分接受)。
     private static func parsePauseMinutes(_ value: String) -> [Double]? {
         var result: [Double] = []
@@ -119,7 +120,9 @@ public struct Config: Equatable {
             let item = part.trimmingCharacters(in: .whitespaces)
             if item.isEmpty { continue }
             guard let v = Double(item), v > 0, v <= 1440 else { return nil }
-            result.append(v)
+            let seconds = (v * 60).rounded()
+            guard seconds >= 1 else { return nil }
+            result.append(seconds / 60)
         }
         let unique = Array(Set(result)).sorted()
         guard !unique.isEmpty, unique.count <= 6 else { return nil }
